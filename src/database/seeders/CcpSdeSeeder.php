@@ -93,6 +93,9 @@ class CcpSdeSeeder extends Seeder
         $this->command->info('Downloading static files...');
         $this->downloadStaticFiles();
 
+        // A seed that stops part way leaves tables from two builds, so neither is installed.
+        Seat::set('installed_ccp_sde', null);
+
         $this->command->info('Seeding SDE into Database...');
         $this->call($this->seeders);
 
@@ -113,10 +116,8 @@ class CcpSdeSeeder extends Seeder
         if (file_exists($meta)) {
             $sde = json_decode((string) strtok(file_get_contents($meta), "\n"), true) ?: [];
 
-            if (isset($sde['buildNumber']))
-                $version = (string) $sde['buildNumber'];
-
-            if (isset($sde['releaseDate']))
+            // A file left by an earlier build must not date this one.
+            if (isset($sde['releaseDate']) && (string) ($sde['buildNumber'] ?? '') === (string) $version)
                 $version .= sprintf(' (%s)', substr($sde['releaseDate'], 0, 10));
         }
 
@@ -153,9 +154,7 @@ class CcpSdeSeeder extends Seeder
         $zip = new \ZipArchive;
 
         if ($zip->open($zipPath) !== true) {
-            $this->command->error("Could not open ZIP file: $zipPath");
-
-            return;
+            throw new \RuntimeException("Could not open ZIP file: $zipPath");
         }
 
         $fileCount = $zip->numFiles;
@@ -171,7 +170,8 @@ class CcpSdeSeeder extends Seeder
             $this->imported_files[] = $fileName;
 
             // Extract single file
-            $zip->extractTo($destination, $fileName);
+            if (! $zip->extractTo($destination, $fileName))
+                throw new \RuntimeException("Could not extract $fileName from $zipPath");
 
             $seeder = $this->resolveSeeder($fileName);
             if (! is_null($seeder)) {
@@ -184,6 +184,11 @@ class CcpSdeSeeder extends Seeder
         }
 
         $zip->close();
+
+        // An incomplete archive must not be recorded as an installed build.
+        $missing = array_diff(array_keys(self::SEEDER_MAP), array_map('basename', $this->imported_files));
+        if ($missing)
+            throw new \RuntimeException('The CCP SDE archive is missing: ' . implode(', ', $missing));
 
         $progressBar->finish();
         $this->command->newLine();
