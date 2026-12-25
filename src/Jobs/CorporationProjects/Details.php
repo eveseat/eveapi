@@ -23,6 +23,7 @@
 namespace Seat\Eveapi\Jobs\CorporationProjects;
 
 use Carbon\Carbon;
+use Seat\Eseye\Exceptions\RequestFailedException;
 use Seat\Eveapi\Jobs\AbstractAuthCorporationJob;
 use Seat\Eveapi\Mapping\CorporationProjects\ProjectsMapping;
 use Seat\Eveapi\Models\CorporationProjects\CorporationProject;
@@ -87,10 +88,24 @@ class Details extends AbstractAuthCorporationJob
 
         $cid = $this->getCorporationId(); // Extract it here early as we use it a log
 
-        $response = $this->retrieve([
-            'project_id' => $this->project_id,
-            'corporation_id' => $cid,
-        ]);
+        try {
+            $response = $this->retrieve([
+                'project_id' => $this->project_id,
+                'corporation_id' => $cid,
+            ]);
+        } catch (RequestFailedException $exception) {
+            // Gone upstream: keep what we have, and stop asking once the listing says it is over.
+            if ($exception->getEsiResponse()->getErrorCode() === 404) {
+                $proj = CorporationProject::find($this->project_id);
+
+                if ($proj?->isTerminal())
+                    $proj->update(['details_synced_at' => $proj->last_modified]);
+
+                return;
+            }
+
+            throw $exception;
+        }
 
         $details = $response->getBody();
 
@@ -136,7 +151,12 @@ class Details extends AbstractAuthCorporationJob
             'configuration' => function () use ($details) {
                 return json_encode($details->configuration);
             },
-        ])->save();
+        ]);
+
+        if ($proj->isTerminal())
+            $proj->details_synced_at = $proj->last_modified;
+
+        $proj->save();
 
     }
 }

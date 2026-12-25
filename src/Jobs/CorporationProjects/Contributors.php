@@ -22,6 +22,7 @@
 
 namespace Seat\Eveapi\Jobs\CorporationProjects;
 
+use Seat\Eseye\Exceptions\RequestFailedException;
 use Seat\Eveapi\Jobs\AbstractAuthCorporationJob;
 use Seat\Eveapi\Models\CorporationProjects\CorporationProject;
 use Seat\Eveapi\Models\CorporationProjects\CorporationProjectContributor;
@@ -101,10 +102,21 @@ class Contributors extends AbstractAuthCorporationJob
 
             $this->query_string['before'] = $before;
 
-            $response = $this->retrieve([
-                'corporation_id' => $this->getCorporationId(),
-                'project_id' => $this->project_id,
-            ]);
+            try {
+                $response = $this->retrieve([
+                    'corporation_id' => $this->getCorporationId(),
+                    'project_id' => $this->project_id,
+                ]);
+            } catch (RequestFailedException $exception) {
+                // Gone upstream: keep what we have, and stop asking once the listing says it is over.
+                if ($exception->getEsiResponse()->getErrorCode() === 404) {
+                    $this->markSynced($proj);
+
+                    return;
+                }
+
+                throw $exception;
+            }
 
             $contribs = $response->getBody();
             if (isset($contribs->cursor) && isset($contribs->cursor->before)) {
@@ -143,5 +155,16 @@ class Contributors extends AbstractAuthCorporationJob
             update: ['contributed']
             );
 
+        $this->markSynced($proj);
+    }
+
+    /**
+     * $proj was read before the first page was requested, so a revision landing meanwhile
+     * will not match and triggers another fetch.
+     */
+    private function markSynced(CorporationProject $proj): void
+    {
+        if ($proj->isTerminal())
+            CorporationProject::whereKey($proj->id)->update(['contributors_synced_at' => $proj->last_modified]);
     }
 }
