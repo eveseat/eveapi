@@ -94,10 +94,13 @@ class Details extends AbstractAuthCorporationJob
                 'corporation_id' => $cid,
             ]);
         } catch (RequestFailedException $exception) {
-            // The project may have finished, expired, or been deleted between the
-            // listing and this detail call. Leave the row untouched; the listing
-            // endpoint is authoritative and the next run will skip terminal rows.
+            // Gone upstream: keep what we have, and stop asking once the listing says it is over.
             if ($exception->getEsiResponse()->getErrorCode() === 404) {
+                $proj = CorporationProject::find($this->project_id);
+
+                if ($proj?->isTerminal())
+                    $proj->update(['details_synced_at' => $proj->last_modified]);
+
                 return;
             }
 
@@ -148,7 +151,12 @@ class Details extends AbstractAuthCorporationJob
             'configuration' => function () use ($details) {
                 return json_encode($details->configuration);
             },
-        ])->save();
+        ]);
+
+        if ($proj->isTerminal())
+            $proj->details_synced_at = $proj->last_modified;
+
+        $proj->save();
 
     }
 }

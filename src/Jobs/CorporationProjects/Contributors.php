@@ -108,9 +108,10 @@ class Contributors extends AbstractAuthCorporationJob
                     'project_id' => $this->project_id,
                 ]);
             } catch (RequestFailedException $exception) {
-                // The project may have finished or been deleted between the listing
-                // and this contributors call. Nothing more to collect for this run.
+                // Gone upstream: keep what we have, and stop asking once the listing says it is over.
                 if ($exception->getEsiResponse()->getErrorCode() === 404) {
+                    $this->markSynced($proj);
+
                     return;
                 }
 
@@ -154,5 +155,16 @@ class Contributors extends AbstractAuthCorporationJob
             update: ['contributed']
             );
 
+        $this->markSynced($proj);
+    }
+
+    /**
+     * $proj was read before the first page was requested, so a revision landing meanwhile
+     * will not match and triggers another fetch.
+     */
+    private function markSynced(CorporationProject $proj): void
+    {
+        if ($proj->isTerminal())
+            CorporationProject::whereKey($proj->id)->update(['contributors_synced_at' => $proj->last_modified]);
     }
 }

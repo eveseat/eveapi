@@ -25,7 +25,6 @@ namespace Seat\Eveapi\Jobs\CorporationProjects;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Seat\Eveapi\Jobs\AbstractAuthCorporationJob;
-use Seat\Eveapi\Mapping\CorporationProjects\ProjectsMapping;
 use Seat\Eveapi\Models\CorporationProjects\CorporationProject;
 
 /**
@@ -119,26 +118,24 @@ class Projects extends AbstractAuthCorporationJob
                         'id' => $project->id,
                     ]);
 
-                    ProjectsMapping::make($proj, $project, [
-                        'last_modified' => function () use ($lm) {
-                            return $lm->format('Y-m-d H:i:s');
-                        },
-                        'corporation_id' => function () {
-                            return $this->getCorporationId();
-                        },
+                    // Only touch what the listing returns: ProjectsMapping would null every
+                    // column which is exclusively provided by the details endpoint.
+                    $proj->fill([
+                        'corporation_id' => $this->getCorporationId(),
+                        'last_modified' => $lm->format('Y-m-d H:i:s'),
+                        'name' => $project->name,
+                        'progress_current' => $project->progress->current,
+                        'progress_desired' => $project->progress->desired,
+                        'reward_initial' => $project->reward->initial ?? null,
+                        'reward_remaining' => $project->reward->remaining ?? null,
+                        'state' => $project->state,
                     ])->save();
 
-                    // Do not schedule detail/contributor jobs for projects which are
-                    // already finished or in a terminal ESI state. The per-project
-                    // endpoints can 404 once the project reaches these states, and
-                    // the listing endpoint already gives us the authoritative final
-                    // state.
-                    if ($this->isProjectFinishedOrTerminal($proj, $project)) {
-                        continue;
-                    }
+                    if ($proj->needsSync('details_synced_at'))
+                        $this->project_jobs->add(new Details($this->getCorporationId(), $this->getToken(), $proj->id));
 
-                    $this->project_jobs->add(new Details($this->getCorporationId(), $this->getToken(), $proj->id));
-                    $this->project_jobs->add(new Contributors($this->getCorporationId(), $this->getToken(), $proj->id));
+                    if ($proj->needsSync('contributors_synced_at'))
+                        $this->project_jobs->add(new Contributors($this->getCorporationId(), $this->getToken(), $proj->id));
                 }
             } else {
                 // We have reached the end of the dataset
@@ -157,27 +154,5 @@ class Projects extends AbstractAuthCorporationJob
             }
         }
 
-    }
-
-    /**
-     * Determine whether a project has reached a finished or terminal state.
-     *
-     * A project is considered terminal when either the local record already has
-     * a finished timestamp, or when ESI reports a state which cannot become
-     * active again (Closed, Completed, Expired, Deleted).
-     *
-     * @param  \Seat\Eveapi\Models\CorporationProjects\CorporationProject  $project
-     * @param  object  $esi_project
-     * @return bool
-     */
-    private function isProjectFinishedOrTerminal(CorporationProject $project, object $esi_project): bool
-    {
-        if (! is_null($project->finished)) {
-            return true;
-        }
-
-        $terminal_states = ['Closed', 'Completed', 'Expired', 'Deleted'];
-
-        return isset($esi_project->state) && in_array($esi_project->state, $terminal_states, true);
     }
 }

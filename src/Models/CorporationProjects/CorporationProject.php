@@ -42,6 +42,26 @@ class CorporationProject extends ExtensibleModel
     public $incrementing = false;
     protected $keyType = 'string';
 
+    /**
+     * States from which a project cannot become active again.
+     */
+    const TERMINAL_STATES = ['Closed', 'Completed', 'Expired', 'Deleted'];
+
+    public function isTerminal(): bool
+    {
+        return in_array($this->state, self::TERMINAL_STATES, true);
+    }
+
+    /**
+     * Terminal projects are fetched until one fetch succeeded for their current revision.
+     *
+     * @param  string  $marker  details_synced_at or contributors_synced_at
+     */
+    public function needsSync(string $marker): bool
+    {
+        return ! $this->isTerminal() || $this->{$marker} !== $this->last_modified;
+    }
+
     public function contributors()
     {
         return $this->hasMany(CorporationProjectContributor::class, 'project_id', 'id');
