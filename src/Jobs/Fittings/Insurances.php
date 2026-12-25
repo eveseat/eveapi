@@ -67,13 +67,13 @@ class Insurances extends EsiBase
 
             collect($insurance->levels)->each(function ($level) use ($insurance) {
 
-                Insurance::firstOrNew([
+                Insurance::updateOrCreate([
                     'type_id' => $insurance->type_id,
                     'name' => $level->name,
                 ], [
                     'cost' => $level->cost,
                     'payout' => $level->payout,
-                ])->save();
+                ]);
 
             });
         });
