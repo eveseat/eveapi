@@ -23,7 +23,9 @@
 namespace Seat\Eveapi\Jobs\Character;
 
 use Seat\Eveapi\Jobs\AbstractAuthCharacterJob;
+use Seat\Eveapi\Models\Character\CharacterAffiliation;
 use Seat\Eveapi\Models\Character\CharacterRole;
+use Seat\Eveapi\Models\Corporation\CorporationRole;
 
 /**
  * Class Roles.
@@ -74,6 +76,16 @@ class Roles extends AbstractAuthCharacterJob
         ]);
 
         $roles = $response->getBody();
+
+        // a director only keeps the entry of their current corporation, anyone else keeps none
+        $director_entries = CorporationRole::where('character_id', $this->getCharacterId())
+            ->where('type', 'roles')
+            ->where('role', 'Director');
+
+        if (! in_array('Director', $roles->roles))
+            $director_entries->delete();
+        elseif ($corporation_id = CharacterAffiliation::where('character_id', $this->getCharacterId())->value('corporation_id'))
+            $director_entries->where('corporation_id', '<>', $corporation_id)->delete();
 
         foreach (['roles', 'roles_at_hq', 'roles_at_base', 'roles_at_other'] as $scope) {
 
