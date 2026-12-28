@@ -56,7 +56,7 @@ class Details extends AbstractAuthCorporationJob
      *
      * @var string
      */
-    protected string $compatibility_date = '2025-12-16';
+    protected string $compatibility_date = '2026-11-19';
 
     /**
      * @var array
