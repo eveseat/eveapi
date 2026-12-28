@@ -53,7 +53,7 @@ class Contributors extends AbstractAuthCorporationJob
     /**
      * @var array
      */
-    protected $roles = ['Project Manager'];
+    protected $roles = ['Project_Manager'];
 
     /**
      * When this job was written, so ESI can try to serve a response compatible with the behaviour of the endpoint at that time.
