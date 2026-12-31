@@ -54,7 +54,7 @@ class CustomsOfficeLocations extends AbstractAuthCorporationJob
     /**
      * @var string
      */
-    protected $scope = 'esi-assets.read_assets.v1';
+    protected $scope = 'esi-assets.read_corporation_assets.v1';
 
     /**
      * @var array
