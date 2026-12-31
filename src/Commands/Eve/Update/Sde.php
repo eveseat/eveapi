@@ -29,6 +29,7 @@ use Illuminate\Foundation\Bus\DispatchesJobs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use Seat\Eveapi\Database\Seeders\Sde\MissingRowsSeeder;
 use Seat\Eveapi\Models\Sde\MapDenormalize;
 use Seat\Services\Helpers\AnalyticsContainer;
 use Seat\Services\Jobs\Analytics;
@@ -261,6 +262,8 @@ class Sde extends Command
 
             return $this::FAILURE;
         }
+
+        (new MissingRowsSeeder)->run();
 
         $this->explodeMap();
 
