@@ -23,8 +23,8 @@
 namespace Seat\Eveapi\Commands\Eve\Update;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Console\Command;
-use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Bus\DispatchesJobs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -42,6 +42,23 @@ use Seat\Services\Settings\Seat;
 class Sde extends Command
 {
     use DispatchesJobs;
+
+    /**
+     * @var string
+     */
+    const SDE_REPOSITORY = 'https://www.fuzzwork.co.uk/dump/:version/';
+
+    /**
+     * The tables SeAT needs, out of all those in the dump.
+     *
+     * @var string[]
+     */
+    const SDE_TABLES = [
+        'chrFactions', 'dgmTypeAttributes', 'dgmTypeEffects', 'invCategories', 'invContrabandTypes',
+        'invControlTowerResourcePurposes', 'invControlTowerResources', 'invFlags', 'invGroups', 'invItems',
+        'invMarketGroups', 'invMetaGroups', 'invMetaTypes', 'invNames', 'invPositions', 'invTypeMaterials',
+        'invTypeReactions', 'invTypes', 'invUniqueNames', 'mapDenormalize', 'ramActivities', 'staStations',
+    ];
 
     /**
      * The name and signature of the console command.
@@ -81,6 +98,11 @@ class Sde extends Command
     protected $storage_path;
 
     /**
+     * @var string
+     */
+    protected $sde_version;
+
+    /**
      * Create a new command instance.
      */
     public function __construct()
@@ -112,6 +134,13 @@ class Sde extends Command
         // will be thrown if this fails.
         DB::connection()->getDatabaseName();
 
+        if (DB::connection()->getDriverName() != 'mysql') {
+
+            $this->error('Unsupported database driver: ' . DB::connection()->getDriverName());
+
+            return $this::FAILURE;
+        }
+
         if (! $this->confirm('Are you sure you want to update to the latest EVE SDE?', true)) {
 
             $this->warn('Exiting');
@@ -119,42 +148,45 @@ class Sde extends Command
             return $this::SUCCESS;
         }
 
-        // Request the json from eveseat/resources
-        $this->json = $this->getJsonResource();
+        // a local pin skips the resources repo, empty means unset
+        if ($this->option('local'))
+            $this->sde_version = trim(env('SDE_VERSION', '')) ?: null;
 
-        // Ensure we got a response, else fail.
-        if (! $this->json) {
+        if (! is_null($this->sde_version)) {
 
-            $this->warn('Unable to reach the resources endpoint.');
+            $this->comment('Using locally sourced version number of: ' . $this->sde_version);
+
+        } else {
+
+            if ($this->option('local'))
+                $this->warn('Unable to determine the version number override. ' .
+                    'Using the version published by the resources repository.');
+
+            // Request the json from eveseat/resources
+            $this->json = $this->getJsonResource();
+
+            // Ensure we got a response, else fail.
+            if (! $this->json) {
+
+                $this->warn('Unable to reach the resources endpoint.');
+
+                return $this::FAILURE;
+            }
+
+            $this->sde_version = $this->json->sde_version ?? null;
+        }
+
+        // older manifests have no pinned build
+        if (is_null($this->sde_version)) {
+
+            $this->error('No SDE version is available. Publish one in the resources ' .
+                'repository, or pin a build in SDE_VERSION and run this command with --local.');
 
             return $this::FAILURE;
         }
 
-        // Check if we should attempt getting the
-        // version string locally
-        if ($this->option('local')) {
-
-            $version_number = env('SDE_VERSION', null);
-
-            if (! is_null($version_number)) {
-
-                $this->comment('Using locally sourced version number of: ' . $version_number);
-                $this->json->version = env('SDE_VERSION');
-
-            } else {
-
-                $this->warn('Unable to determine the version number override. ' .
-                    'Using remote version: ' . $this->json->version);
-            }
-        }
-
-        // add extra tables registered on behalf providers
-        $extra_tables = config('seat.sde.tables', []);
-        $this->json->tables = array_unique(array_merge($this->json->tables, $extra_tables));
-        sort($this->json->tables, SORT_STRING);
-
         $all_sde_tables_exist = true;
-        foreach ($this->json->tables as $table) {
+        foreach (self::SDE_TABLES as $table) {
             if(! Schema::hasTable($table)) {
                 $all_sde_tables_exist = false;
             }
@@ -162,7 +194,7 @@ class Sde extends Command
 
         // Avoid an existing SDE to be accidentally installed again
         // except if the user explicitly ask for it
-        if ($this->json->version == Seat::get('installed_sde') &&
+        if ($this->sde_version == Seat::get('installed_sde') &&
             $this->option('force') == false &&
             $all_sde_tables_exist
         ) {
@@ -188,25 +220,15 @@ class Sde extends Command
 
         // Show a final confirmation with some info on what
         // we are going to be doing.
-        $this->info('The local SDE data will be updated to ' . $this->json->version);
-        $this->info(count($this->json->tables) . ' tables will be updated: ' .
-            implode(', ', $this->json->tables));
-        $this->info('Download format will be: ' . $this->json->format);
+        $this->info('The local SDE data will be updated to ' . $this->sde_version);
+        $this->info('The complete Fuzzwork dump will be downloaded and restored.');
         $this->line('');
 
-        if (DB::connection()->getDriverName() == 'mysql')
-            $this->info(sprintf('The SDE will be imported to mysql://%s@%s:%d/%s',
-                config('database.connections.mysql.username'),
-                config('database.connections.mysql.host'),
-                config('database.connections.mysql.port'),
-                config('database.connections.mysql.database')));
-
-        if (in_array(DB::connection()->getDriverName(), ['pgsql', 'postgresql']))
-            $this->info(sprintf('The SDE will be imported to pgsql://%s@%s:%d/%s',
-                config('database.connections.pgsql.username'),
-                config('database.connections.pgsql.host'),
-                config('database.connections.pgsql.port'),
-                config('database.connections.pgsql.database')));
+        $this->info(sprintf('The SDE will be imported to mysql://%s@%s:%d/%s',
+            config('database.connections.mysql.username'),
+            config('database.connections.mysql.host'),
+            config('database.connections.mysql.port'),
+            config('database.connections.mysql.database')));
 
         if (! $this->confirm('Does the above look OK?', true)) {
 
@@ -223,13 +245,26 @@ class Sde extends Command
         }
 
         // Download the SDE's
-        $this->getSde();
+        if (! $this->getSde()) {
 
-        $this->importSde();
+            $this->error('The dump for ' . $this->sde_version . ' could not be downloaded. ' .
+                'Check that the build exists and that the version includes the full timestamp, ' .
+                'such as 3494416_20260904_133001.');
+
+            return $this::FAILURE;
+        }
+
+        // a failed import must not be recorded as installed
+        if (! $this->importSde()) {
+
+            $this->error('The SDE import failed. The installed SDE version was not changed.');
+
+            return $this::FAILURE;
+        }
 
         $this->explodeMap();
 
-        Seat::set('installed_sde', $this->json->version);
+        Seat::set('installed_sde', $this->sde_version);
 
         // This import replaces the tables the CCP seeder fills, so its build is no longer installed.
         Seat::set('installed_ccp_sde', null);
@@ -242,7 +277,7 @@ class Sde extends Command
             ->set('ec', 'queues')
             ->set('ea', 'update_sde')
             ->set('el', 'console')
-            ->set('ev', $this->json->version)));
+            ->set('ev', $this->sde_version)));
 
         return $this::SUCCESS;
     }
@@ -256,13 +291,17 @@ class Sde extends Command
     public function getJsonResource()
     {
 
-        $result = $this->getGuzzle()->request('GET',
-            'https://raw.githubusercontent.com/eveseat/resources/master/sde.json', [
-                'headers' => ['Accept' => 'application/json'],
-            ]);
+        try {
+            $result = $this->getGuzzle()->request('GET',
+                'https://raw.githubusercontent.com/eveseat/resources/master/sde.json', [
+                    'headers' => ['Accept' => 'application/json'],
+                ]);
+        } catch (GuzzleException $e) {
+            return null;
+        }
 
         if ($result->getStatusCode() != 200)
-            return json_encode([]);
+            return null;
 
         return json_decode($result->getBody());
     }
@@ -278,7 +317,14 @@ class Sde extends Command
         if ($this->guzzle)
             return $this->guzzle;
 
-        $this->guzzle = new Client();
+        // give up on a stalled download, the containers wait for this command when they start
+        $this->guzzle = new Client([
+            'connect_timeout' => 10,
+            'curl' => [
+                CURLOPT_LOW_SPEED_LIMIT => 1024,
+                CURLOPT_LOW_SPEED_TIME => 30,
+            ],
+        ]);
 
         return $this->guzzle;
 
@@ -293,7 +339,7 @@ class Sde extends Command
     public function isStorageOk()
     {
 
-        $storage = storage_path() . '/sde/' . $this->json->version . '/';
+        $storage = storage_path() . '/sde/' . $this->sde_version . '/';
         $this->info('Storage path is: ' . $storage);
 
         if (File::isWritable(storage_path())) {
@@ -315,65 +361,61 @@ class Sde extends Command
     /**
      * Download the EVE Sde from Fuzzwork and save it
      * in the storage_path/sde folder.
+     *
+     * @return bool
      */
     public function getSde()
     {
 
         $this->line('Downloading...');
 
-        if (DB::connection()->getDriverName() == 'mysql')
-            $this->downloadMysqlSde();
+        $url = str_replace(':version', $this->sde_version, $this->json->url ?? self::SDE_REPOSITORY) . $this->getSdeFileName();
+        $archive_path = $this->storage_path . $this->getSdeFileName();
+        $bar = null;
 
-        if (in_array(DB::connection()->getDriverName(), ['pgsql', 'postgresql']))
-            $this->downloadPgSqlSde();
+        try {
+            $this->getGuzzle()->request('GET', $url, [
+                'sink' => $archive_path,
+                // one big file, so count bytes
+                'progress' => function ($download_total, $downloaded) use (&$bar) {
 
-        $this->line('');
+                    if ($download_total == 0)
+                        return;
 
-    }
+                    $bar ??= $this->getProgressBar($download_total);
+                    $bar->setProgress($downloaded);
+                },
+            ]);
+        } catch (\RuntimeException $e) {
 
-    private function downloadMysqlSde()
-    {
-        $bar = $this->getProgressBar(count($this->json->tables));
+            // failed requests, and a file that can't be written
+            $this->error('Unable to download ' . $url . ': ' . $e->getMessage());
 
-        foreach ($this->json->tables as $table) {
-
-            $url = str_replace(':version', $this->json->version, $this->json->url) .
-                $table . $this->json->format;
-            $destination = $this->storage_path . $table . $this->json->format;
-
-            $file_handler = fopen($destination, 'w');
-
-            $result = $this->getGuzzle()->request('GET', $url, [
-                'sink' => $file_handler, ]);
-
-            fclose($file_handler);
-
-            if ($result->getStatusCode() != 200)
-                $this->error('Unable to download ' . $url .
-                    '. The HTTP response was: ' . $result->getStatusCode());
-
-            $bar->advance();
+            return false;
         }
 
-        $bar->finish();
+        $bar?->finish();
+        $this->line('');
+
+        // make sure the download is intact before importing it
+        exec('gzip -t ' . escapeshellarg($archive_path), $output, $exit_code);
+
+        if ($exit_code !== 0) {
+
+            $this->error('The downloaded dump is not a valid gzip archive.');
+
+            return false;
+        }
+
+        return true;
     }
 
-    private function downloadPgSqlSde()
+    /**
+     * @return string
+     */
+    private function getSdeFileName()
     {
-        $dump_filename = str_replace('sde', 'postgres', $this->json->version) . '.dmp.bz2';
-        $url = str_replace(':version', $this->json->version, $this->json->url) . $dump_filename;
-        $destination = $this->storage_path . $dump_filename;
-
-        $file_handler = fopen($destination, 'w');
-
-        $result = $this->getGuzzle()->request('GET', $url, [
-            'sink' => $file_handler, ]);
-
-        fclose($file_handler);
-
-        if ($result->getStatusCode() != 200)
-            $this->error('Unable to download ' . $url .
-                '. The HTTP response was: ' . $result->getStatusCode());
+        return 'sdeyaml_mysql_' . $this->sde_version . '.sql.gz';
     }
 
     /**
@@ -396,96 +438,44 @@ class Sde extends Command
     /**
      * Extract the SDE files downloaded and run the MySQL command
      * to import them into the database.
+     *
+     * @return bool
      */
     public function importSde()
     {
 
         $this->line('Importing...');
 
-        if (DB::connection()->getDriverName() == 'mysql')
-            $this->importMysqlSde();
+        $archive_path = $this->storage_path . $this->getSdeFileName();
 
-        if (in_array(DB::connection()->getDriverName(), ['pgsql', 'postgresql']))
-            $this->importPgSqlSde();
+        // Older clients don't know the sandbox line. SeAT's own tables use utf8mb4_unicode_ci,
+        // and text columns can't be compared across collations.
+        $filter = "sed -e '1{/enable the sandbox mode/d}' -e '/^) ENGINE=/s/utf8mb4_general_ci/utf8mb4_unicode_ci/'";
 
-        $this->line('');
-    }
+        // e.g. gzip -dc /tmp/sample.sql.gz | sed ... | mysql -u root -h 127.0.0.1 seat
+        $import_command = 'gzip -dc ' . escapeshellarg($archive_path) . ' | LC_ALL=C ' . $filter .
+            ' | mysql -u ' . escapeshellarg(config('database.connections.mysql.username')) .
+            // Check if the password is longer than 0. If not, don't specify the -p flag
+            (strlen(config('database.connections.mysql.password')) ? ' -p' : '')
+            // Append this regardless. Escape special chars in the password too.
+            . escapeshellarg(config('database.connections.mysql.password')) .
+            ' -h ' . escapeshellarg(config('database.connections.mysql.host')) .
+            ' -P ' . escapeshellarg(config('database.connections.mysql.port')) .
+            ' ' . escapeshellarg(config('database.connections.mysql.database'));
 
-    private function importMysqlSde()
-    {
-        $bar = $this->getProgressBar(count($this->json->tables));
+        // Run the command... (*scared_face*)
+        // with pipefail, a failure anywhere in the pipe counts and not only one from mysql
+        exec('bash -o pipefail -c ' . escapeshellarg($import_command), $output, $exit_code);
 
-        foreach ($this->json->tables as $table) {
+        if ($exit_code !== 0) {
 
-            $archive_path = $this->storage_path . $table . $this->json->format;
-            $extracted_path = $this->storage_path . $table . '.sql';
-
-            if (! File::exists($archive_path)) {
-
-                $this->warn($archive_path . ' seems to be invalid. Skipping.');
-                continue;
-            }
-
-            $this->uncompressFile($archive_path, $extracted_path);
-
-            // With the output file ready, prepare the scary exec() command
-            // that should be run. A sample $import_command is:
-            // mysql -u root -h 127.0.0.1 seat < /tmp/sample.sql
-            $import_command = 'mysql -u ' . escapeshellarg(config('database.connections.mysql.username')) .
-                // Check if the password is longer than 0. If not, don't specify the -p flag
-                (strlen(config('database.connections.mysql.password')) ? ' -p' : '')
-                // Append this regardless. Escape special chars in the password too.
-                . escapeshellarg(config('database.connections.mysql.password')) .
-                ' -h ' . escapeshellarg(config('database.connections.mysql.host')) .
-                ' -P ' . escapeshellarg(config('database.connections.mysql.port')) .
-                ' ' . escapeshellarg(config('database.connections.mysql.database')) .
-                ' < ' . escapeshellarg($extracted_path);
-
-            // Run the command... (*scared_face*)
-            exec($import_command, $output, $exit_code);
-
-            if ($exit_code !== 0)
-                $this->error('Warning: Import failed with exit code ' .
-                    $exit_code . ' and command outut: ' . implode('\n', $output));
-
-            $bar->advance();
-        }
-
-        $bar->finish();
-    }
-
-    private function importPgSqlSde()
-    {
-        $archive_path = $this->storage_path . str_replace('sde', 'postgres', $this->json->version) . '.dmp.bz2';
-        $extracted_path = $this->storage_path . str_replace('sde', 'postgres', $this->json->version) . '.dmp';
-
-        $this->uncompressFile($archive_path, $extracted_path);
-
-        try {
-            DB::statement('DROP OWNED BY yaml CASCADE');
-        } catch (QueryException $e) {
-            $this->warn('Unable to drop yaml role - role is not found.');
-        }
-
-        DB::statement('DROP ROLE IF EXISTS yaml');
-
-        $this->info('Spawning yaml role');
-        DB::statement('CREATE ROLE yaml WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION CONNECTION LIMIT -1');
-        DB::statement('GRANT yaml TO seat');
-
-        $import_command = 'PGPASSWORD=' . escapeshellarg(config('database.connections.pgsql.password')) .
-            ' pg_restore -d ' . escapeshellarg(config('database.connections.pgsql.database')) .
-            ' -h ' . escapeshellarg(config('database.connections.pgsql.host')) .
-            ' -p ' . escapeshellarg(config('database.connections.pgsql.port')) .
-            ' -U ' . escapeshellarg(config('database.connections.pgsql.username')) .
-            ' -t ' . implode(' -t ', array_map('escapeshellarg', $this->json->tables)) .
-            ' ' . escapeshellarg($extracted_path);
-
-        exec($import_command, $output, $exit_code);
-
-        if ($exit_code !== 0)
             $this->error('Warning: Import failed with exit code ' .
                 $exit_code . ' and command outut: ' . implode('\n', $output));
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -544,20 +534,5 @@ class Sde extends Command
             ], DB::table('mapDenormalize')->where('groupID', MapDenormalize::MOON)
                 ->select('itemID', 'orbitID', 'solarSystemID', 'constellationID', 'regionID', 'itemName', 'typeID',
                     'x', 'y', 'z', 'radius', 'celestialIndex', 'orbitIndex'));
-    }
-
-    private function uncompressFile($archive_path, $extracted_target_path): void
-    {
-        // Get 2 handles ready for both the in and out files
-        $input_file = bzopen($archive_path, 'r');
-        $output_file = fopen($extracted_target_path, 'w');
-
-        // Write the $output_file in chunks
-        while ($chunk = bzread($input_file, 4096))
-            fwrite($output_file, $chunk, 4096);
-
-        // Close the files
-        bzclose($input_file);
-        fclose($output_file);
     }
 }
