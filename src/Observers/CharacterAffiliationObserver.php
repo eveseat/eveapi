@@ -26,7 +26,9 @@ use Seat\Eveapi\Jobs\Alliances\Info as AllianceInfoJob;
 use Seat\Eveapi\Jobs\Corporation\Info as CorporationInfoJob;
 use Seat\Eveapi\Models\Alliances\Alliance;
 use Seat\Eveapi\Models\Character\CharacterAffiliation;
+use Seat\Eveapi\Models\Character\CharacterRole;
 use Seat\Eveapi\Models\Corporation\CorporationInfo;
+use Seat\Eveapi\Models\Corporation\CorporationRole;
 use Seat\Eveapi\Models\RefreshToken;
 
 /**
@@ -39,14 +41,29 @@ class CharacterAffiliationObserver
     /**
      * @param  \Seat\Eveapi\Models\Character\CharacterAffiliation  $affiliation
      */
-    public function created(CharacterAffiliation $affiliation){
+    public function saving(CharacterAffiliation $affiliation)
+    {
+        if (! $affiliation->isDirty('corporation_id'))
+            return;
+
+        // stored roles may belong to another corporation, clear them first so a failure is retried with the affiliation
+        CorporationRole::where('character_id', $affiliation->character_id)
+            ->where('corporation_id', '<>', $affiliation->corporation_id)
+            ->delete();
+        CharacterRole::where('character_id', $affiliation->character_id)->delete();
+    }
+
+    /**
+     * @param  \Seat\Eveapi\Models\Character\CharacterAffiliation  $affiliation
+     */
+    public function created(CharacterAffiliation $affiliation) {
         $this->handle($affiliation);
     }
 
     /**
      * @param  \Seat\Eveapi\Models\Character\CharacterAffiliation  $affiliation
      */
-    public function updated(CharacterAffiliation $affiliation){
+    public function updated(CharacterAffiliation $affiliation) {
         $this->handle($affiliation);
     }
 

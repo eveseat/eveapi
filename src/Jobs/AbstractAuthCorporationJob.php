@@ -30,6 +30,7 @@ use Seat\Eveapi\Jobs\Middleware\IgnoreNpcCorporation;
 use Seat\Eveapi\Jobs\Middleware\RequireCorporationRole;
 use Seat\Eveapi\Models\Character\CharacterAffiliation;
 use Seat\Eveapi\Models\Corporation\CorporationMemberTracking;
+use Seat\Eveapi\Models\Corporation\CorporationRole;
 use Seat\Eveapi\Models\RefreshToken;
 use Throwable;
 
@@ -95,6 +96,11 @@ abstract class AbstractAuthCorporationJob extends AbstractCorporationJob
 
                 // remove character from the corporation, if it's not updated yet
                 CorporationMemberTracking::where('character_id', $this->token->character_id)
+                    ->where('corporation_id', $this->corporation_id)
+                    ->delete();
+
+                // remove the roles of the character in the corporation
+                CorporationRole::where('character_id', $this->token->character_id)
                     ->where('corporation_id', $this->corporation_id)
                     ->delete();
 
