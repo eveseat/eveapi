@@ -46,7 +46,7 @@ class Info extends AbstractCorporationJob
     /**
      * @var string
      */
-    protected string $compatibility_date = '2025-07-20';
+    protected string $compatibility_date = '2026-11-19';
 
     /**
      * @var array
@@ -77,6 +77,17 @@ class Info extends AbstractCorporationJob
         InfoMapping::make($model, $corporation, [
             'corporation_id' => function () {
                 return $this->getCorporationId();
+            },
+            // ESI leaves these out for closed and NPC corporations, it used to send 1
+            'ceo_id' => function () use ($corporation) {
+                return $corporation->ceo_id ?? 1;
+            },
+            'creator_id' => function () use ($corporation) {
+                return $corporation->creator_id ?? 1;
+            },
+            // ESI sends a percentage, we store a fraction
+            'tax_rate' => function () use ($corporation) {
+                return $corporation->tax_rates->isk / 100;
             },
         ])->save();
     }
