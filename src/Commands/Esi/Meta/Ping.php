@@ -73,7 +73,7 @@ class Ping extends Command
     {
         try {
 
-            $this->esi->setCompatibilityDate('2025-08-09')->invoke('get', '/ping');
+            $this->esi->setCompatibilityDate('2026-11-19')->invoke('get', '/ping');
 
         } catch (RequestFailedException $e) {
 

@@ -42,6 +42,6 @@ class InfoMapping extends DataMapping
         'race_id' => 'race_id',
         'bloodline_id' => 'bloodline_id',
         'security_status' => 'security_status',
-        'title' => 'title',
+        'title' => 'corporation_title',
     ];
 }

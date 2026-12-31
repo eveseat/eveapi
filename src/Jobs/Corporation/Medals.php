@@ -45,7 +45,7 @@ class Medals extends AbstractAuthCorporationJob
     /**
      * @var string
      */
-    protected string $compatibility_date = '2025-07-20';
+    protected string $compatibility_date = '2026-11-19';
 
     /**
      * TODO: Add a local override property as this scope
