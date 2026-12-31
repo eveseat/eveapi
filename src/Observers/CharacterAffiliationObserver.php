@@ -56,14 +56,14 @@ class CharacterAffiliationObserver
     /**
      * @param  \Seat\Eveapi\Models\Character\CharacterAffiliation  $affiliation
      */
-    public function created(CharacterAffiliation $affiliation){
+    public function created(CharacterAffiliation $affiliation) {
         $this->handle($affiliation);
     }
 
     /**
      * @param  \Seat\Eveapi\Models\Character\CharacterAffiliation  $affiliation
      */
-    public function updated(CharacterAffiliation $affiliation){
+    public function updated(CharacterAffiliation $affiliation) {
         $this->handle($affiliation);
     }
 
