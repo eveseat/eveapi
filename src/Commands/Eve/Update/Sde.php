@@ -28,6 +28,7 @@ use Illuminate\Console\Command;
 use Illuminate\Foundation\Bus\DispatchesJobs;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Seat\Eveapi\Database\Seeders\Sde\MissingRowsSeeder;
 use Seat\Eveapi\Models\Sde\MapDenormalize;
@@ -169,9 +170,7 @@ class Sde extends Command
             // Ensure we got a response, else fail.
             if (! $this->json) {
 
-                $this->warn('Unable to reach the resources endpoint.');
-
-                return $this::FAILURE;
+                return $this->keepInstalledSde('Unable to reach the resources endpoint.');
             }
 
             $this->sde_version = $this->json->sde_version ?? null;
@@ -180,24 +179,15 @@ class Sde extends Command
         // older manifests have no pinned build
         if (is_null($this->sde_version)) {
 
-            $this->error('No SDE version is available. Publish one in the resources ' .
+            return $this->keepInstalledSde('No SDE version is available. Publish one in the resources ' .
                 'repository, or pin a build in SDE_VERSION and run this command with --local.');
-
-            return $this::FAILURE;
-        }
-
-        $all_sde_tables_exist = true;
-        foreach (self::SDE_TABLES as $table) {
-            if(! Schema::hasTable($table)) {
-                $all_sde_tables_exist = false;
-            }
         }
 
         // Avoid an existing SDE to be accidentally installed again
         // except if the user explicitly ask for it
         if ($this->sde_version == Seat::get('installed_sde') &&
             $this->option('force') == false &&
-            $all_sde_tables_exist
+            $this->allSdeTablesExist()
         ) {
 
             $this->warn('You are already running the latest SDE version.');
@@ -248,17 +238,18 @@ class Sde extends Command
         // Download the SDE's
         if (! $this->getSde()) {
 
-            $this->error('The dump for ' . $this->sde_version . ' could not be downloaded. ' .
+            return $this->keepInstalledSde('The dump for ' . $this->sde_version . ' could not be downloaded. ' .
                 'Check that the build exists and that the version includes the full timestamp, ' .
                 'such as 3494416_20260904_133001.');
-
-            return $this::FAILURE;
         }
 
-        // a failed import must not be recorded as installed
-        if (! $this->importSde()) {
+        // an import that stops part way leaves tables from two builds, so neither is installed
+        Seat::set('installed_sde', null);
+        Seat::set('installed_ccp_sde', null);
 
-            $this->error('The SDE import failed. The installed SDE version was not changed.');
+        if (! $this->importSde() || ! $this->allSdeTablesExist()) {
+
+            $this->error('The SDE import failed. It will be tried again on the next run.');
 
             return $this::FAILURE;
         }
@@ -268,9 +259,6 @@ class Sde extends Command
         $this->explodeMap();
 
         Seat::set('installed_sde', $this->sde_version);
-
-        // This import replaces the tables the CCP seeder fills, so its build is no longer installed.
-        Seat::set('installed_ccp_sde', null);
 
         $this->line('SDE Update Command Complete');
 
@@ -283,6 +271,39 @@ class Sde extends Command
             ->set('ev', $this->sde_version)));
 
         return $this::SUCCESS;
+    }
+
+    /**
+     * Report a build that could not be fetched. The containers run this command when they
+     * start, so it only fails when there is no SDE to carry on with.
+     *
+     * @param  string  $reason
+     * @return int
+     */
+    private function keepInstalledSde(string $reason): int
+    {
+        $this->error($reason);
+        Log::error('SDE update: ' . $reason);
+
+        if (is_null(Seat::get('installed_sde')) || ! $this->allSdeTablesExist())
+            return $this::FAILURE;
+
+        $this->warn('The installed SDE was kept. The update will be tried again on the next run.');
+
+        return $this::SUCCESS;
+    }
+
+    /**
+     * @return bool
+     */
+    private function allSdeTablesExist(): bool
+    {
+        foreach (self::SDE_TABLES as $table) {
+            if (! Schema::hasTable($table))
+                return false;
+        }
+
+        return true;
     }
 
     /**
